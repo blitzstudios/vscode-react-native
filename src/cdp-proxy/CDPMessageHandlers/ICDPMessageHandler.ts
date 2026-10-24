@@ -8,6 +8,8 @@ export declare type ProtocolMessage = IProtocolCommand | IProtocolSuccess | IPro
 export interface ProcessedCDPMessage {
     event: ProtocolMessage;
     sendBack: boolean;
+    /** Neither forwarded nor sent back. */
+    drop?: boolean;
 }
 
 export interface ICDPMessageHandler {

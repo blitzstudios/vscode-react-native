@@ -12,4 +12,8 @@ export const CDP_API_NAMES = {
     CLOSE: "close",
     DEBUGGER_SCRIPT_PARSED: "Debugger.scriptParsed",
     DEBUGGER_SET_BREAKPOINT_BY_URL: "Debugger.setBreakpointByUrl",
+    DEBUGGER_STEP_INTO: "Debugger.stepInto",
+    DEBUGGER_STEP_OVER: "Debugger.stepOver",
+    DEBUGGER_STEP_OUT: "Debugger.stepOut",
+    DEBUGGER_RESUME: "Debugger.resume",
 };

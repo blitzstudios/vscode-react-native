@@ -153,7 +153,7 @@ export class ReactNativeCDPProxy {
     private createWebSocketTransport(wsUrl: string): Promise<WebSocketTransport> {
         let origin: string | undefined;
         try {
-            const parsed = new url.URL(wsUrl.replace(/^ws(s?):/,  "http$1:"));
+            const parsed = new url.URL(wsUrl.replace(/^ws(s?):/, "http$1:"));
             origin = `http://${parsed.hostname}:${parsed.port}`;
         } catch {
             // fall through without origin if URL parsing fails
@@ -163,7 +163,9 @@ export class ReactNativeCDPProxy {
 
         return new Promise((resolve, reject) => {
             ws.addEventListener("open", () => resolve(new WebSocketTransport(ws)));
-            ws.addEventListener("error", () => reject(new Error(`WebSocket connection to ${wsUrl} failed`)));
+            ws.addEventListener("error", () =>
+                reject(new Error(`WebSocket connection to ${wsUrl} failed`)),
+            );
         });
     }
 
@@ -175,6 +177,9 @@ export class ReactNativeCDPProxy {
         );
         const processedMessage = this.CDPMessageHandler.processDebuggerCDPMessage(event);
 
+        if (processedMessage.drop) {
+            return;
+        }
         if (processedMessage.sendBack) {
             this.debuggerTarget?.send(processedMessage.event);
         } else {
@@ -190,6 +195,9 @@ export class ReactNativeCDPProxy {
         );
         const processedMessage = this.CDPMessageHandler.processApplicationCDPMessage(event);
 
+        if (processedMessage.drop) {
+            return;
+        }
         if (processedMessage.sendBack) {
             this.applicationTarget?.send(processedMessage.event);
         } else {
@@ -205,6 +213,9 @@ export class ReactNativeCDPProxy {
         );
         const processedMessage = this.CDPMessageHandler.processDebuggerCDPMessage(event);
 
+        if (processedMessage.drop) {
+            return;
+        }
         if (processedMessage.sendBack) {
             this.debuggerTarget?.send(processedMessage.event);
         } else {
@@ -220,6 +231,9 @@ export class ReactNativeCDPProxy {
         );
         const processedMessage = this.CDPMessageHandler.processApplicationCDPMessage(event);
 
+        if (processedMessage.drop) {
+            return;
+        }
         if (processedMessage.sendBack) {
             this.applicationTarget?.send(processedMessage.event);
         } else {

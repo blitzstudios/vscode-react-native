@@ -19,8 +19,32 @@ export class HermesCDPMessageHandler extends BaseCDPMessageHandler {
      */
     private readonly HERMES_NATIVE_FUNCTION_SCRIPT_ID: string = "4294967295";
 
+    /**
+     * @description Ids for the commands the proxy sends the app itself, above any id the debugger uses
+     */
+    private nextOwnCommandId: number = 1_000_000_000;
+
+    private readonly ownCommandIds = new Set<number>();
+
+    /**
+     * @description Whether the debugger asked for a step that hasn't finished
+     */
+    private stepRequested: boolean = false;
+
     public processDebuggerCDPMessage(event: any): ProcessedCDPMessage {
         let sendBack = false;
+        if (
+            event.method === CDP_API_NAMES.DEBUGGER_STEP_INTO ||
+            event.method === CDP_API_NAMES.DEBUGGER_STEP_OVER ||
+            event.method === CDP_API_NAMES.DEBUGGER_STEP_OUT
+        ) {
+            this.stepRequested = true;
+        } else if (
+            event.method === CDP_API_NAMES.DEBUGGER_RESUME ||
+            event.method === CDP_API_NAMES.CLOSE
+        ) {
+            this.stepRequested = false;
+        }
         if (event.method === CDP_API_NAMES.DEBUGGER_SET_BREAKPOINT) {
             event = this.handleBreakpointSetting(event);
         } else if (event.method === CDP_API_NAMES.RUNTIME_CALL_FUNCTION_ON) {
@@ -36,7 +60,14 @@ export class HermesCDPMessageHandler extends BaseCDPMessageHandler {
 
     public processApplicationCDPMessage(event: any): ProcessedCDPMessage {
         const sendBack = false;
+        if (typeof event.id === "number" && this.ownCommandIds.delete(event.id)) {
+            return { event, sendBack, drop: true };
+        }
         if (event.method === CDP_API_NAMES.DEBUGGER_PAUSED) {
+            if (event.params?.reason === "step" && !this.stepRequested) {
+                return this.resumeStrayStep();
+            }
+            this.stepRequested = false;
             event = this.handlePausedEvent(event);
         } else if (event.method === CDP_API_NAMES.DEBUGGER_SCRIPT_PARSED) {
             event = this.handleScriptParsedEvent(event);
@@ -57,6 +88,21 @@ export class HermesCDPMessageHandler extends BaseCDPMessageHandler {
         return {
             event,
             sendBack,
+        };
+    }
+
+    /**
+     * Hermes ignores `silent` on Runtime.evaluate, so with pause on exceptions on, an evaluation the debugger makes
+     * that throws (js-debug's Node helpers reference `require`) pauses the app. Resuming that pause while the app was
+     * running other JavaScript then pauses again with reason "step", at the next statement, though nobody stepped.
+     * The debugger can't place that pause and leaves the app stopped, so the proxy resumes it instead.
+     */
+    private resumeStrayStep(): ProcessedCDPMessage {
+        const id = this.nextOwnCommandId++;
+        this.ownCommandIds.add(id);
+        return {
+            event: { id, method: CDP_API_NAMES.DEBUGGER_RESUME, params: {} },
+            sendBack: true,
         };
     }
 

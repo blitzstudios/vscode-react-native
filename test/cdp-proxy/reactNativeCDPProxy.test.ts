@@ -167,6 +167,46 @@ suite("reactNativeCDPProxy", function () {
                 assert.deepStrictEqual(messageFromTarget, targetMessagePaused);
             });
 
+            test(`Message from target with method '${CDP_API_NAMES.DEBUGGER_PAUSED}' and reason 'step' the debugger didn't ask for should be resumed instead of reaching the debugger`, async () => {
+                let debuggerGotPause = false;
+                debugConnection?.onCommand((evt: IProtocolCommand) => {
+                    if (evt.method === CDP_API_NAMES.DEBUGGER_PAUSED) {
+                        debuggerGotPause = true;
+                    }
+                });
+                // A message with an id arrives as a reply, though for the app it's a command.
+                const command: any = await new Promise(resolve => {
+                    targetConnection?.onReply((evt: any) => resolve(evt));
+                    targetConnection?.send({
+                        method: CDP_API_NAMES.DEBUGGER_PAUSED,
+                        params: { reason: "step", callFrames: [] },
+                    });
+                });
+                await PromiseUtil.delay(50);
+
+                assert.strictEqual(command.method, CDP_API_NAMES.DEBUGGER_RESUME);
+                assert.strictEqual(debuggerGotPause, false);
+            });
+
+            test(`Message from target with method '${CDP_API_NAMES.DEBUGGER_PAUSED}' and reason 'step' after the debugger stepped should reach the debugger`, async () => {
+                await new Promise(resolve => {
+                    targetConnection?.onReply((evt: any) => resolve(evt));
+                    debugConnection?.send({
+                        id: 5,
+                        method: CDP_API_NAMES.DEBUGGER_STEP_OVER,
+                        params: {},
+                    });
+                });
+                const targetMessagePaused = {
+                    method: CDP_API_NAMES.DEBUGGER_PAUSED,
+                    params: { reason: "step", callFrames: [] },
+                };
+
+                const messageFromTarget = await getMessageFromTarget(targetMessagePaused);
+
+                assert.deepStrictEqual(messageFromTarget, targetMessagePaused);
+            });
+
             test(`Message from target should add description for function result without description`, async () => {
                 const targetMessage = {
                     method: "Target.test",
