@@ -107,8 +107,16 @@ function getLocalIpAddress(): string {
     return "localhost";
 }
 
+interface XcodeDevice {
+    identifier: string;
+    platform: string;
+    simulator: boolean;
+    available: boolean;
+    interface?: string;
+}
+
 /**
- * Gets the UDID of the first connected iOS physical device (iPhone, iPad, or iPod)
+ * Gets the UDID of an available iOS physical device, preferring one connected over USB
  */
 async function getIOSDeviceUDID(): Promise<string> {
     if (process.platform !== "darwin") {
@@ -117,36 +125,20 @@ async function getIOSDeviceUDID(): Promise<string> {
 
     try {
         const childProcess = new ChildProcess();
-        const output = await childProcess.execToString("xcrun xctrace list devices");
+        // The same device list `react-native run-ios --udid` resolves against, so a returned UDID is one it accepts.
+        // Device names are user-set, so devices are matched by platform rather than name.
+        const output = await childProcess.execToString("xcrun xcdevice list");
+        const devices: XcodeDevice[] = JSON.parse(output);
 
-        // Parse output to find iOS physical devices
-        const lines = output.split("\n");
+        const iosDevices = devices.filter(
+            device =>
+                !device.simulator &&
+                device.available &&
+                device.platform === "com.apple.platform.iphoneos",
+        );
+        const device = iosDevices.find(d => d.interface === "usb") ?? iosDevices[0];
 
-        for (const line of lines) {
-            const trimmedLine = line.trim();
-
-            // Only match iPhone, iPad, or iPod devices (not Mac, Apple Watch, etc.)
-            if (
-                !trimmedLine.startsWith("iPhone") &&
-                !trimmedLine.startsWith("iPad") &&
-                !trimmedLine.startsWith("iPod")
-            ) {
-                continue;
-            }
-
-            // Skip simulator lines
-            if (trimmedLine.includes("Simulator")) {
-                continue;
-            }
-
-            // Extract the UDID from the last set of parentheses
-            const match = trimmedLine.match(/\(([\da-f]{8}-[\da-f]{16})\)/i);
-            if (match) {
-                return match[1];
-            }
-        }
-
-        return ""; // No device found
+        return device?.identifier ?? ""; // No device found
     } catch (error) {
         return ""; // Command failed
     }
