@@ -123,9 +123,10 @@ export class ReactNativeCDPProxy {
             }
         }
 
-        this.applicationTarget = new Connection(
+        const applicationTarget = new Connection(
             await this.createWebSocketTransport(this.browserInspectUri),
         );
+        this.applicationTarget = applicationTarget;
 
         this.applicationTarget.onError(this.onApplicationTargetError.bind(this));
         this.debuggerTarget.onError(this.onDebuggerTargetError.bind(this));
@@ -136,8 +137,9 @@ export class ReactNativeCDPProxy {
         this.applicationTarget.onReply(this.handleApplicationTargetReply.bind(this));
         this.debuggerTarget.onReply(this.handleDebuggerTargetReply.bind(this));
 
-        this.applicationTarget.onEnd(this.onApplicationTargetClosed.bind(this));
-        this.debuggerTarget.onEnd(this.onDebuggerTargetClosed.bind(this));
+        // A reattach replaces both connections, so the old ones can end after the new ones are in place.
+        this.applicationTarget.onEnd(() => this.onApplicationTargetClosed(applicationTarget));
+        this.debuggerTarget.onEnd(() => this.onDebuggerTargetClosed(debuggerTarget));
 
         this.CDPMessageHandler?.setApplicationTarget(this.applicationTarget);
         this.CDPMessageHandler?.setDebuggerTarget(this.debuggerTarget);
@@ -249,12 +251,18 @@ export class ReactNativeCDPProxy {
         this.logger.error("Error on application transport", err);
     }
 
-    private async onApplicationTargetClosed() {
+    private async onApplicationTargetClosed(applicationTarget: Connection) {
+        if (applicationTarget !== this.applicationTarget) {
+            return;
+        }
         this.applicationTarget = null;
         this.applicationTargetEventEmitter.fire({});
     }
 
-    private async onDebuggerTargetClosed() {
+    private async onDebuggerTargetClosed(debuggerTarget: Connection) {
+        if (debuggerTarget !== this.debuggerTarget) {
+            return;
+        }
         this.browserInspectUri = "";
         this.CDPMessageHandler.processDebuggerCDPMessage({ method: "close" });
         this.debuggerTarget = null;

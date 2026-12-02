@@ -40,6 +40,8 @@ export class DirectDebugSession extends DebugSessionBase {
     private appTargetConnectionClosedHandlerDescriptor?: vscode.Disposable;
     private attachSession: vscode.DebugSession | null;
     private iOSWKDebugProxyHelper: IWDPHelper;
+    private reattaching = false;
+    private onChildSessionEnded?: () => void;
 
     constructor(rnSession: RNSession) {
         super(rnSession);
@@ -238,38 +240,12 @@ export class DirectDebugSession extends DebugSessionBase {
                 this.appTargetConnectionClosedHandlerDescriptor = this.appLauncher
                     .getRnCdpProxy()
                     .onApplicationTargetConnectionClosed(() => {
-                        if (this.attachSession) {
-                            if (
-                                this.debugSessionStatus !== DebugSessionStatus.Stopping &&
-                                this.debugSessionStatus !== DebugSessionStatus.Stopped
-                            ) {
-                                void this.terminate();
-                            }
-                            this.appTargetConnectionClosedHandlerDescriptor?.dispose();
+                        if (this.attachSession && !this.isStoppingOrStopped()) {
+                            void this.reattach(attachArgs);
                         }
                     });
 
-                const settingsPorts = SettingsHelper.getPackagerPort(attachArgs.cwd);
-                const debugAddress = attachArgs.address || "localhost";
-                const browserInspectUri = await this.debuggerEndpointHelper.retryGetWSEndpoint(
-                    `http://${debugAddress}:${attachArgs.port}`,
-                    90,
-                    this.cancellationTokenSource.token,
-                    attachArgs.useHermesEngine,
-                    settingsPorts,
-                );
-
-                // Make sure expo app is using correct ws endpoint url
-                const debuggerType = await this.debuggerEndpointHelper.getDebuggerTpye(
-                    `http://${debugAddress}:${attachArgs.port}`,
-                );
-                if (debuggerType == "expo") {
-                    const expoBrowserInspectUri = `${browserInspectUri.split("&")[0]}&page=2`;
-                    this.appLauncher.getRnCdpProxy().setBrowserInspectUri(expoBrowserInspectUri);
-                } else {
-                    this.appLauncher.getRnCdpProxy().setBrowserInspectUri(browserInspectUri);
-                }
-
+                await this.connectToApplicationTarget(attachArgs);
                 await this.establishDebugSession(attachArgs);
             });
             this.sendResponse(response);
@@ -326,11 +302,83 @@ export class DirectDebugSession extends DebugSessionBase {
         }
     }
 
+    private async connectToApplicationTarget(attachArgs: IAttachRequestArgs): Promise<void> {
+        const settingsPorts = SettingsHelper.getPackagerPort(attachArgs.cwd);
+        const debugAddress = attachArgs.address || "localhost";
+        const browserInspectUri = await this.debuggerEndpointHelper.retryGetWSEndpoint(
+            `http://${debugAddress}:${attachArgs.port}`,
+            90,
+            this.cancellationTokenSource.token,
+            attachArgs.useHermesEngine,
+            settingsPorts,
+        );
+
+        // Make sure expo app is using correct ws endpoint url
+        const debuggerType = await this.debuggerEndpointHelper.getDebuggerTpye(
+            `http://${debugAddress}:${attachArgs.port}`,
+        );
+        if (debuggerType == "expo") {
+            const expoBrowserInspectUri = `${browserInspectUri.split("&")[0]}&page=2`;
+            this.appLauncher.getRnCdpProxy().setBrowserInspectUri(expoBrowserInspectUri);
+        } else {
+            this.appLauncher.getRnCdpProxy().setBrowserInspectUri(browserInspectUri);
+        }
+    }
+
+    /**
+     * The app's inspector connection drops whenever its socket to Metro does, e.g. when the host's network
+     * changes, and comes back as soon as the app reconnects. Restart the js-debug session against the new
+     * connection rather than ending the debug session; VS Code sends the breakpoints to the new session.
+     */
+    private async reattach(attachArgs: IAttachRequestArgs): Promise<void> {
+        if (this.reattaching) {
+            return;
+        }
+        this.reattaching = true;
+        try {
+            logger.log("Lost the connection to the application, reattaching");
+            if (this.nodeSession) {
+                const childSessionEnded = new Promise<void>(resolve => {
+                    this.onChildSessionEnded = resolve;
+                });
+                await vscode.commands.executeCommand(this.stopCommand, undefined, {
+                    sessionId: this.nodeSession.id,
+                });
+                await childSessionEnded;
+            }
+            await this.connectToApplicationTarget(attachArgs);
+            if (!this.isStoppingOrStopped()) {
+                await this.establishDebugSession(attachArgs);
+            }
+        } catch (error) {
+            logger.log(`Couldn't reattach to the application: ${error.message || error}`);
+            if (!this.isStoppingOrStopped()) {
+                void this.terminate();
+            }
+        } finally {
+            this.reattaching = false;
+            this.onChildSessionEnded = undefined;
+        }
+    }
+
+    private isStoppingOrStopped(): boolean {
+        return (
+            this.debugSessionStatus === DebugSessionStatus.Stopping ||
+            this.debugSessionStatus === DebugSessionStatus.Stopped
+        );
+    }
+
     private handleTerminateDebugSession(debugSession: vscode.DebugSession): void {
         if (
             debugSession.configuration.rnDebugSessionId === this.rnSession.sessionId &&
             debugSession.type === this.pwaNodeSessionName
         ) {
+            if (this.reattaching) {
+                this.nodeSession = null;
+                this.attachSession = null;
+                this.onChildSessionEnded?.();
+                return;
+            }
             void this.terminate();
         }
     }
